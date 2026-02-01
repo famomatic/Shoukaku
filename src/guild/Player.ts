@@ -13,7 +13,9 @@ export enum PlayerEventType {
 	TRACK_END_EVENT = 'TrackEndEvent',
 	TRACK_EXCEPTION_EVENT = 'TrackExceptionEvent',
 	TRACK_STUCK_EVENT = 'TrackStuckEvent',
-	WEBSOCKET_CLOSED_EVENT = 'WebSocketClosedEvent'
+	WEBSOCKET_CLOSED_EVENT = 'WebSocketClosedEvent',
+	QUEUE_UPDATE_EVENT = 'QueueUpdate',
+	HISTORY_UPDATE_EVENT = 'HistoryUpdate'
 }
 
 export interface Band {
@@ -99,6 +101,15 @@ export interface WebSocketClosedEvent extends PlayerEvent {
 	reason: string;
 }
 
+export interface QueueUpdateEvent extends PlayerEvent {
+	type: PlayerEventType.QUEUE_UPDATE_EVENT;
+	size: number;
+}
+
+export interface HistoryUpdateEvent extends PlayerEvent {
+	type: PlayerEventType.HISTORY_UPDATE_EVENT;
+}
+
 export interface PlayerUpdate {
 	op: OpCodes.PLAYER_UPDATE;
 	state: {
@@ -121,6 +132,11 @@ export interface FilterOptions {
 	distortion?: DistortionSettings | null;
 	channelMix?: ChannelMixSettings | null;
 	lowPass?: LowPassSettings | null;
+	loudnessNormalization?: boolean;
+	silenceRemoval?: boolean;
+	seekGhosting?: boolean;
+	crossfading?: boolean;
+	crossfadeDurationMs?: number;
 }
 
 // Interfaces are not final, but types are, and therefore has an index signature
@@ -162,6 +178,16 @@ export type PlayerEvents = {
 	 * @eventProperty
 	 */
 	'update': [data: PlayerUpdate];
+	/**
+	 * Emitted when the queue is updated
+	 * @eventProperty
+	 */
+	'queueUpdate': [data: QueueUpdateEvent];
+	/**
+	 * Emitted when the history is updated
+	 * @eventProperty
+	 */
+	'historyUpdate': [data: HistoryUpdateEvent];
 };
 
 /**
@@ -406,6 +432,38 @@ export class Player extends TypedEventEmitter<PlayerEvents> {
 	}
 
 	/**
+	 * Change the loudness normalization settings applied to the currently playing track
+	 * @param loudnessNormalization Boolean value to specify whether to enable loudness normalization
+	 */
+	public setLoudnessNormalization(loudnessNormalization: boolean): Promise<void> {
+		return this.setFilters({ loudnessNormalization });
+	}
+
+	/**
+	 * Change the silence removal settings applied to the currently playing track
+	 * @param silenceRemoval Boolean value to specify whether to enable silence removal
+	 */
+	public setSilenceRemoval(silenceRemoval: boolean): Promise<void> {
+		return this.setFilters({ silenceRemoval });
+	}
+
+	/**
+	 * Change the seek ghosting settings applied to the currently playing track
+	 * @param seekGhosting Boolean value to specify whether to enable seek ghosting
+	 */
+	public setSeekGhosting(seekGhosting: boolean): Promise<void> {
+		return this.setFilters({ seekGhosting });
+	}
+
+	/**
+	 * Change the crossfading settings applied to the currently playing track
+	 * @param crossfading Boolean value to specify whether to enable crossfading
+	 */
+	public setCrossfading(crossfading: boolean): Promise<void> {
+		return this.setFilters({ crossfading });
+	}
+
+	/**
 	 * Clear all filters applied to the currently playing track
 	 */
 	public clearFilters(): Promise<void> {
@@ -419,8 +477,21 @@ export class Player extends TypedEventEmitter<PlayerEvents> {
 			rotation: null,
 			distortion: null,
 			channelMix: null,
-			lowPass: null
+			lowPass: null,
+			loudnessNormalization: false,
+			silenceRemoval: false,
+			seekGhosting: false,
+			crossfading: false,
+			crossfadeDurationMs: undefined
 		});
+	}
+
+	/**
+	 * Set the crossfade duration
+	 * @param durationMs Duration in milliseconds
+	 */
+	public setCrossfadeDuration(durationMs: number): Promise<void> {
+		return this.setFilters({ crossfadeDurationMs: durationMs });
 	}
 
 	/**
@@ -529,7 +600,7 @@ export class Player extends TypedEventEmitter<PlayerEvents> {
 	 * @param json JSON data from Lavalink
 	 * @internal
 	 */
-	public onPlayerEvent(json: TrackStartEvent | TrackEndEvent | TrackStuckEvent | TrackExceptionEvent | WebSocketClosedEvent): void {
+	public onPlayerEvent(json: TrackStartEvent | TrackEndEvent | TrackStuckEvent | TrackExceptionEvent | WebSocketClosedEvent | QueueUpdateEvent | HistoryUpdateEvent): void {
 		switch (json.type) {
 			case PlayerEventType.TRACK_START_EVENT:
 				if (this.track) this.track = json.track.encoded;
@@ -546,6 +617,12 @@ export class Player extends TypedEventEmitter<PlayerEvents> {
 				break;
 			case PlayerEventType.WEBSOCKET_CLOSED_EVENT:
 				this.emit('closed', json);
+				break;
+			case PlayerEventType.QUEUE_UPDATE_EVENT:
+				this.emit('queueUpdate', json);
+				break;
+			case PlayerEventType.HISTORY_UPDATE_EVENT:
+				this.emit('historyUpdate', json);
 				break;
 			default:
 				this.node.manager.emit(

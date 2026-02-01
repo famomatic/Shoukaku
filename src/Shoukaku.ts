@@ -3,7 +3,9 @@ import { Node } from './node/Node';
 import { Connector } from './connectors/Connector';
 import { Constructor, mergeDefault, TypedEventEmitter } from './Utils';
 import { Player } from './guild/Player';
-import { Rest, UpdatePlayerInfo } from './node/Rest';
+import type { FilterOptions } from './guild/Player';
+import { Rest } from './node/Rest';
+import type { UpdatePlayerInfo } from './node/Rest';
 import { Connection } from './guild/Connection';
 
 export interface Structures {
@@ -99,50 +101,137 @@ export interface VoiceChannelOptions {
 	mute?: boolean;
 }
 
+/**
+ * Options for resuming a single session with full Voice Connection restoration
+ */
+export interface ResumeSessionOptions {
+	/**
+	 * GuildId of the session
+	 */
+	guildId: string;
+	/**
+	 * ChannelId of the voice channel to join
+	 */
+	channelId: string;
+	/**
+	 * ShardId for the websocket
+	 */
+	shardId: number;
+	/**
+	 * Player state to restore
+	 */
+	playerState?: {
+		track?: string | null;
+		position?: number;
+		paused?: boolean;
+		volume?: number;
+		filters?: FilterOptions;
+	};
+	/**
+	 * Whether to deafen the bot
+	 */
+	deaf?: boolean;
+	/**
+	 * Whether to mute the bot
+	 */
+	mute?: boolean;
+}
+
+/**
+ * Serialized session data for export/import functionality
+ */
+export interface SerializedSession {
+	/**
+	 * GuildId of the session
+	 */
+	guildId: string;
+	/**
+	 * ChannelId of the voice channel
+	 */
+	channelId: string;
+	/**
+	 * ShardId for the websocket
+	 */
+	shardId: number;
+	/**
+	 * Node name this player was connected to
+	 */
+	nodeName: string;
+	/**
+	 * Player state
+	 */
+	player: {
+		track: string | null;
+		position: number;
+		paused: boolean;
+		volume: number;
+		filters: FilterOptions;
+	};
+	/**
+	 * Connection state
+	 */
+	connection: {
+		deaf: boolean;
+		mute: boolean;
+		sessionId: string | null;
+		region: string | null;
+	};
+}
+
 // Interfaces are not final, but types are, and therefore has an index signature
 // https://stackoverflow.com/a/64970740
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type ShoukakuEvents = {
 	/**
-     * Emitted when reconnect tries are occurring and how many tries are left
-     * @eventProperty
-     */
-	'reconnecting': [name: string, reconnectsLeft: number, reconnectInterval: number];
+	 * Emitted when reconnect tries are occurring and how many tries are left
+	 * @eventProperty
+	 */
+	'reconnecting': [ name: string, reconnectsLeft: number, reconnectInterval: number ];
 	/**
-     * Emitted when data useful for debugging is produced
-     * @eventProperty
-     */
-	'debug': [name: string, info: string];
+	 * Emitted when data useful for debugging is produced
+	 * @eventProperty
+	 */
+	'debug': [ name: string, info: string ];
 	/**
-     * Emitted when an error occurs
-     * @eventProperty
-     */
-	'error': [name: string, error: Error];
+	 * Emitted when an error occurs
+	 * @eventProperty
+	 */
+	'error': [ name: string, error: Error ];
 	/**
-     * Emitted when Shoukaku is ready to receive operations
-     * @eventProperty
-     */
-	'ready': [name: string, lavalinkResume: boolean, libraryResume: boolean];
+	 * Emitted when Shoukaku is ready to receive operations
+	 * @eventProperty
+	 */
+	'ready': [ name: string, lavalinkResume: boolean, libraryResume: boolean ];
 	/**
-     * Emitted when a websocket connection to Lavalink closes
-     * @eventProperty
-     */
-	'close': [name: string, code: number, reason: string];
+	 * Emitted when a websocket connection to Lavalink closes
+	 * @eventProperty
+	 */
+	'close': [ name: string, code: number, reason: string ];
 	/**
-     * Emitted when a websocket connection to Lavalink disconnects
-     * @eventProperty
-     */
-	'disconnect': [name: string, count: number];
+	 * Emitted when a websocket connection to Lavalink disconnects
+	 * @eventProperty
+	 */
+	'disconnect': [ name: string, count: number ];
 	/**
-     * Emitted when a raw message is received from Lavalink
-     * @eventProperty
-     */
-	'raw': [name: string, json: unknown];
+	 * Emitted when a raw message is received from Lavalink
+	 * @eventProperty
+	 */
+	'raw': [ name: string, json: unknown ];
 	/**
-     * Emitted when a node disconnects and the player states needs to be saved
-     * @eventProperty
-     */
-	'sessionsLost': [name: string, players: UpdatePlayerInfo[]];
+	 * Emitted when a session is successfully resumed
+	 * @eventProperty
+	 */
+	'sessionResumed': [ guildId: string, player: Player ];
+	/**
+	 * Emitted when a session resume fails
+	 * @eventProperty
+	 */
+	'sessionResumeFailed': [ guildId: string, error: Error ];
+	/**
+	 * Emitted when a node disconnects and the player states needs to be saved
+	 * @eventProperty
+	 */
+	'sessionsLost': [ name: string, players: UpdatePlayerInfo[] ];
 };
 
 /**
@@ -177,16 +266,6 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
      * @param connector A Discord library connector
      * @param nodes An array that conforms to the NodeOption type that specifies nodes to connect to
      * @param options Options to pass to create this Shoukaku instance
-     * @param options.resume Whether to resume a connection on disconnect to Lavalink (Server Side) (Note: DOES NOT RESUME WHEN THE LAVALINK SERVER DIES)
-     * @param options.resumeTimeout Time to wait before lavalink starts to destroy the players of the disconnected client
-     * @param options.resumeByLibrary Whether to resume the players by doing it in the library side (Client Side) (Note: TRIES TO RESUME REGARDLESS OF WHAT HAPPENED ON A LAVALINK SERVER)
-     * @param options.reconnectTries Number of times to try and reconnect to Lavalink before giving up
-     * @param options.reconnectInterval Timeout before trying to reconnect
-     * @param options.restTimeout Time to wait for a response from the Lavalink REST API before giving up
-     * @param options.moveOnDisconnect Whether to move players to a different Lavalink node when a node disconnects
-     * @param options.userAgent User Agent to use when making requests to Lavalink
-     * @param options.structures Custom structures for shoukaku to use
-     * @param options.nodeResolver Used if you have custom lavalink node resolving
      */
 	constructor(connector: Connector, nodes: NodeOption[], options: ShoukakuOptions = {}) {
 		super();
@@ -209,13 +288,9 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 	}
 
 	/**
-     * Add a Lavalink node to the pool of available nodes
-     * @param options.name Name of this node
-     * @param options.url URL of Lavalink
-     * @param options.auth Credentials to access Lavalink
-     * @param options.secure Whether to use secure protocols or not
-     * @param options.group Group of this node
-     */
+	 * Add a Lavalink node to the pool of available nodes
+	 * @param options Options to create the node
+	 */
 	public addNode(options: NodeOption): void {
 		const node = new Node(this, options);
 		node.on('debug', (...args) => this.emit('debug', node.name, ...args));
@@ -248,14 +323,10 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 	}
 
 	/**
-     * Joins a voice channel
-     * @param options.guildId GuildId in which the ChannelId of the voice channel is located
-     * @param options.shardId ShardId to track where this should send on sharded websockets, put 0 if you are unsharded
-     * @param options.channelId ChannelId of the voice channel you want to connect to
-     * @param options.deaf Optional boolean value to specify whether to deafen or undeafen the current bot user
-     * @param options.mute Optional boolean value to specify whether to mute or unmute the current bot user
-     * @returns The created player
-     */
+	 * Joins a voice channel
+	 * @param options Options to join a voice channel
+	 * @returns The created player
+	 */
 	public async joinVoiceChannel(options: VoiceChannelOptions): Promise<Player> {
 		if (this.connections.has(options.guildId))
 			throw new Error('This guild already have an existing connection');
@@ -308,17 +379,148 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 		}
 	}
 
-	public async resumeSessions(sessions: UpdatePlayerInfo[]): Promise<void> {
-		for (const session of sessions) {
-			const node = this.getIdealNode();
-			if (!node) {
-				this.emit('debug', 'System', `Can't find any nodes to resume ${session.guildId}`);
-				continue;
-			}
+	/**
+	 * Resume sessions with full Voice Connection and Player restoration
+	 * @param sessions Array of session options to resume
+	 * @returns Promise that resolves to an array of resumed players
+	 */
+	public async resumeSessions(sessions: ResumeSessionOptions[]): Promise<Player[]> {
+		const resumedPlayers: Player[] = [];
 
-			const player = this.options.structures.player ? new this.options.structures.player(session.guildId, node) : new Player(session.guildId, node);
-			this.players.set(session.guildId, player);
-			await player.resumeFromState(session);
+		for (const session of sessions) {
+			try {
+				// Skip if already connected
+				if (this.connections.has(session.guildId)) {
+					this.emit('debug', 'Shoukaku', `[Resume] Guild ${session.guildId} already has a connection, skipping`);
+					continue;
+				}
+
+				// 1. Create Connection and join voice channel
+				const connection = new Connection(this, {
+					guildId: session.guildId,
+					channelId: session.channelId,
+					shardId: session.shardId,
+					deaf: session.deaf,
+					mute: session.mute
+				});
+				this.connections.set(session.guildId, connection);
+
+				try {
+					await connection.connect();
+				} catch (error) {
+					this.connections.delete(session.guildId);
+					this.emit('sessionResumeFailed', session.guildId, error as Error);
+					continue;
+				}
+
+				// 2. Get ideal node and create Player
+				const node = this.getIdealNode(connection);
+				if (!node) {
+					connection.disconnect();
+					this.connections.delete(session.guildId);
+					this.emit('sessionResumeFailed', session.guildId, new Error('No available nodes'));
+					continue;
+				}
+
+				const player = this.options.structures.player
+					? new this.options.structures.player(session.guildId, node)
+					: new Player(session.guildId, node);
+
+				// 3. Setup connection update listener
+				const onUpdate = (state: VoiceState) => {
+					if (state !== VoiceState.SESSION_READY) return;
+					void player.sendServerUpdate(connection);
+				};
+				connection.on('connectionUpdate', onUpdate);
+
+				// 4. Send initial server update to Lavalink
+				await player.sendServerUpdate(connection);
+				this.players.set(player.guildId, player);
+
+				// 5. Restore player state if provided
+				if (session.playerState) {
+					const { track, position, paused, volume, filters } = session.playerState;
+					await player.update({
+						track: track !== undefined ? { encoded: track } : undefined,
+						position,
+						paused,
+						volume,
+						filters
+					});
+				}
+
+				resumedPlayers.push(player);
+				this.emit('sessionResumed', session.guildId, player);
+				this.emit('debug', 'Shoukaku', `[Resume] Successfully resumed session for guild ${session.guildId}`);
+
+			} catch (error) {
+				this.emit('sessionResumeFailed', session.guildId, error as Error);
+				this.emit('error', 'Shoukaku', error as Error);
+			}
 		}
+
+		return resumedPlayers;
+	}
+
+	/**
+	 * Export all active sessions as serializable data
+	 * Useful for persisting session state before shutdown
+	 * @returns Array of serialized session data
+	 */
+	public exportSessions(): SerializedSession[] {
+		const sessions: SerializedSession[] = [];
+
+		for (const [ guildId, player ] of this.players) {
+			const connection = this.connections.get(guildId);
+			if (!connection?.channelId) continue;
+
+			sessions.push({
+				guildId,
+				channelId: connection.channelId,
+				shardId: connection.shardId,
+				nodeName: player.node.name,
+				player: {
+					track: player.track,
+					position: player.position,
+					paused: player.paused,
+					volume: player.volume,
+					filters: { ...player.filters }
+				},
+				connection: {
+					deaf: connection.deafened,
+					mute: connection.muted,
+					sessionId: connection.sessionId,
+					region: connection.region
+				}
+			});
+		}
+
+		return sessions;
+	}
+
+	/**
+	 * Import and resume previously exported sessions
+	 * @param sessions Array of serialized session data from exportSessions()
+	 * @returns Promise that resolves to array of resumed players
+	 */
+	public async importSessions(
+		sessions: SerializedSession[]
+	): Promise<Player[]> {
+		const resumeOptions: ResumeSessionOptions[] = sessions.map(session => ({
+			guildId: session.guildId,
+			channelId: session.channelId,
+			shardId: session.shardId,
+			deaf: session.connection.deaf,
+			mute: session.connection.mute,
+			playerState: {
+				track: session.player.track,
+				position: session.player.position,
+				paused: session.player.paused,
+				volume: session.player.volume,
+				filters: session.player.filters
+			}
+		}));
+
+		return this.resumeSessions(resumeOptions);
 	}
 }

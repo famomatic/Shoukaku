@@ -76,11 +76,6 @@ export class Connection extends EventEmitter {
 	/**
 	 * @param manager The manager of this connection
 	 * @param options The options to pass in connection creation
-	 * @param options.guildId GuildId in which voice channel to connect to is located
-	 * @param options.shardId ShardId in which the guild exists
-	 * @param options.channelId ChannelId of voice channel to connect to
-	 * @param options.deaf Optional boolean value to specify whether to deafen the current bot user
-	 * @param options.mute Optional boolean value to specify whether to mute the current bot user
 	 */
 	constructor(manager: Shoukaku, options: VoiceChannelOptions) {
 		super();
@@ -169,11 +164,7 @@ export class Connection extends EventEmitter {
 
 	/**
 	 * Updates SessionId, ChannelId, Deafen and Mute data of this instance
-	 * @param options
-	 * @param options.session_id Id of the current session
-	 * @param options.channel_id Id of the connected voice channel
-	 * @param options.self_deaf Boolean that indicates if the current bot user is deafened or not
-	 * @param options.self_mute Boolean that indicates if the current bot user is muted or not
+	 * @param options State update partial data
 	 * @internal
 	 */
 	public setStateUpdate({ session_id, channel_id, self_deaf, self_mute }: StateUpdatePartial): void {

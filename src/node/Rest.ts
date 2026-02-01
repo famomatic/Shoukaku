@@ -143,7 +143,7 @@ export interface SessionInfo {
 	timeout: number;
 }
 
-interface FetchOptions {
+export interface FetchOptions {
 	endpoint: string;
 	options: {
 		headers?: Record<string, string>;
@@ -180,11 +180,6 @@ export class Rest {
 	/**
 	 * @param node An instance of Node
 	 * @param options The options to initialize this rest class
-	 * @param options.name Name of this node
-	 * @param options.url URL of Lavalink
-	 * @param options.auth Credentials to access Lavalnk
-	 * @param options.secure Weather to use secure protocols or not
-	 * @param options.group Group of this node
 	 */
 	constructor(node: Node, options: NodeOption) {
 		this.node = node;
@@ -349,8 +344,7 @@ export class Rest {
 
 	/**
 	 * Make a request to Lavalink
-	 * @param fetchOptions.endpoint Lavalink endpoint
-	 * @param fetchOptions.options Options passed to fetch
+	 * @param fetchOptions Options passed to fetch
 	 * @throws `RestError` when encountering a Lavalink error response
 	 * @internal
 	 */
@@ -404,7 +398,7 @@ export class Rest {
 	}
 }
 
-interface LavalinkRestError {
+export interface LavalinkRestError {
 	timestamp: number;
 	status: number;
 	error: string;
