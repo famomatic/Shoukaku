@@ -1,4 +1,4 @@
-import { ShoukakuDefaults, VoiceState } from './Constants';
+import { ShoukakuDefaults, State, VoiceState } from './Constants';
 import { Node } from './node/Node';
 import { Connector } from './connectors/Connector';
 import { Constructor, mergeDefault, TypedEventEmitter } from './Utils';
@@ -118,6 +118,10 @@ export interface ResumeSessionOptions {
 	 */
 	shardId: number;
 	/**
+	 * Preferred node name when restoring this session
+	 */
+	preferredNodeName?: string;
+	/**
 	 * Player state to restore
 	 */
 	playerState?: {
@@ -135,6 +139,16 @@ export interface ResumeSessionOptions {
 	 * Whether to mute the bot
 	 */
 	mute?: boolean;
+}
+
+/**
+ * Options for importing serialized sessions
+ */
+export interface ImportSessionsOptions {
+	/**
+	 * Whether to try restoring players on their original node first
+	 */
+	preferOriginalNode?: boolean;
 }
 
 /**
@@ -388,6 +402,8 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 		const resumedPlayers: Player[] = [];
 
 		for (const session of sessions) {
+			let connection: Connection | null = null;
+			let player: Player | null = null;
 			try {
 				// Skip if already connected
 				if (this.connections.has(session.guildId)) {
@@ -396,7 +412,7 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 				}
 
 				// 1. Create Connection and join voice channel
-				const connection = new Connection(this, {
+				connection = new Connection(this, {
 					guildId: session.guildId,
 					channelId: session.channelId,
 					shardId: session.shardId,
@@ -404,43 +420,36 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 					mute: session.mute
 				});
 				this.connections.set(session.guildId, connection);
-
-				try {
-					await connection.connect();
-				} catch (error) {
-					this.connections.delete(session.guildId);
-					this.emit('sessionResumeFailed', session.guildId, error as Error);
-					continue;
-				}
+				await connection.connect();
 
 				// 2. Get ideal node and create Player
-				const node = this.getIdealNode(connection);
+				const preferredNode = session.preferredNodeName ? this.nodes.get(session.preferredNodeName) : undefined;
+				const node = preferredNode?.state === State.CONNECTED ? preferredNode : this.getIdealNode(connection);
 				if (!node) {
-					connection.disconnect();
-					this.connections.delete(session.guildId);
-					this.emit('sessionResumeFailed', session.guildId, new Error('No available nodes'));
-					continue;
+					throw new Error('No available nodes');
 				}
 
-				const player = this.options.structures.player
+				player = this.options.structures.player
 					? new this.options.structures.player(session.guildId, node)
 					: new Player(session.guildId, node);
+				const activePlayer = player;
+				const activeConnection = connection;
 
 				// 3. Setup connection update listener
 				const onUpdate = (state: VoiceState) => {
 					if (state !== VoiceState.SESSION_READY) return;
-					void player.sendServerUpdate(connection);
+					void activePlayer.sendServerUpdate(activeConnection);
 				};
-				connection.on('connectionUpdate', onUpdate);
+				activeConnection.on('connectionUpdate', onUpdate);
 
 				// 4. Send initial server update to Lavalink
-				await player.sendServerUpdate(connection);
-				this.players.set(player.guildId, player);
+				await activePlayer.sendServerUpdate(activeConnection);
+				this.players.set(activePlayer.guildId, activePlayer);
 
 				// 5. Restore player state if provided
 				if (session.playerState) {
 					const { track, position, paused, volume, filters } = session.playerState;
-					await player.update({
+					await activePlayer.update({
 						track: track !== undefined ? { encoded: track } : undefined,
 						position,
 						paused,
@@ -449,11 +458,24 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 					});
 				}
 
-				resumedPlayers.push(player);
-				this.emit('sessionResumed', session.guildId, player);
+				resumedPlayers.push(activePlayer);
+				this.emit('sessionResumed', session.guildId, activePlayer);
 				this.emit('debug', 'Shoukaku', `[Resume] Successfully resumed session for guild ${session.guildId}`);
 
 			} catch (error) {
+				if (player) {
+					try {
+						await player.destroy();
+					} catch { /* empty */ }
+					player.clean();
+					this.players.delete(session.guildId);
+				}
+
+				if (connection) {
+					connection.disconnect();
+					this.connections.delete(session.guildId);
+				}
+
 				this.emit('sessionResumeFailed', session.guildId, error as Error);
 				this.emit('error', 'Shoukaku', error as Error);
 			}
@@ -504,12 +526,14 @@ export class Shoukaku extends TypedEventEmitter<ShoukakuEvents> {
 	 * @returns Promise that resolves to array of resumed players
 	 */
 	public async importSessions(
-		sessions: SerializedSession[]
+		sessions: SerializedSession[],
+		options: ImportSessionsOptions = {}
 	): Promise<Player[]> {
 		const resumeOptions: ResumeSessionOptions[] = sessions.map(session => ({
 			guildId: session.guildId,
 			channelId: session.channelId,
 			shardId: session.shardId,
+			preferredNodeName: options.preferOriginalNode ? session.nodeName : undefined,
 			deaf: session.connection.deaf,
 			mute: session.connection.mute,
 			playerState: {
